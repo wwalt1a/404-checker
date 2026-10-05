@@ -1,5 +1,5 @@
 {
-  "version": "1.7.2",
+  "version": "1.7.3",
   "targets": [
     {
       "id": "custom_gh_proxy",
@@ -131,10 +131,10 @@
     },
     {
       "id": "isp_test_xyz",
-      "name": "XYZ域名测试 (123456.xyz)",
+      "name": "XYZ域名测试 (cf.090227.xyz)",
       "group": "ISP连通测试",
       "category": "custom",
-      "url": "https://123456.xyz/",
+      "url": "https://cf.090227.xyz/#/domains",
       "enabled": true
     },
     {
