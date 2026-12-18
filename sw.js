@@ -1,13 +1,12 @@
 /**
- * 极简 Service Worker - 离线缓存网页壳
+ * 极简 Service Worker - 离线缓存网页壳 (不缓存鉴权接口与受保护目标数据)
  */
-const CACHE_NAME = '404-checker-v10';
+const CACHE_NAME = '404-checker-v12';
 const ASSETS = [
   './',
   './index.html',
   './css/style.css',
   './js/app.js',
-  './targets.json',
   './manifest.json'
 ];
 
@@ -32,12 +31,20 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // 只拦截同源的静态资源请求，绝不拦截探测 URL 请求
-  if (event.request.url.startsWith(self.location.origin)) {
-    event.respondWith(
-      caches.match(event.request).then((cached) => {
-        return cached || fetch(event.request);
-      })
-    );
+  const url = event.request.url;
+  // 绝不拦截或缓存 gate.php 鉴权与目标数据接口，以及跨域探测请求
+  if (
+    !url.startsWith(self.location.origin) ||
+    url.includes('/gate.php') ||
+    url.includes('targets.json') ||
+    url.includes('targets.local.json')
+  ) {
+    return;
   }
+
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      return cached || fetch(event.request);
+    })
+  );
 });

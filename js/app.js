@@ -123,79 +123,37 @@
     textareaBatchUrls: document.getElementById('textarea-batch-urls')
   };
 
-  // ================= 站点安全鉴权引擎 (AuthManager) =================
-
-  async function sha256(message) {
-    if (!window.crypto || !window.crypto.subtle) {
-      let hash = 0;
-      for (let i = 0; i < message.length; i++) {
-        hash = ((hash << 5) - hash) + message.charCodeAt(i);
-        hash |= 0;
-      }
-      return 'fallback_' + Math.abs(hash).toString(16);
-    }
-    const msgBuffer = new TextEncoder().encode(message);
-    const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-  }
+  // ================= 站点安全鉴权引擎 (AuthManager - 服务端 gate.php 鉴权) =================
 
   const AuthManager = {
     config: {
-      enabled: false,
-      password: '',
-      passwordHash: '',
+      enabled: true, // Fail-closed: 默认锁定，直到 gate.php 返回明确状态
+      authenticated: false,
       title: '安全访问验证',
       subtitle: '本站点已开启访问控制，请输入访问密码以解锁'
     },
-    expectedHash: '',
 
     async init() {
-      // 1. 本地私有优先：读取 auth.local.json (受 .gitignore 保护，不入库，本地测试利器)
       try {
-        const localResp = await fetch('auth.local.json?_v=' + Date.now());
-        if (localResp.ok) {
-          const localData = await localResp.json();
-          if (localData && typeof localData === 'object') {
-            Object.assign(this.config, localData);
+        const resp = await fetch('gate.php?action=status&_v=' + Date.now(), {
+          credentials: 'same-origin',
+          cache: 'no-store'
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data && typeof data === 'object') {
+            this.config.enabled = Boolean(data.enabled);
+            this.config.authenticated = Boolean(data.authenticated);
+            if (data.title) this.config.title = data.title;
+            if (data.subtitle) this.config.subtitle = data.subtitle;
           }
+        } else {
+          this.config.enabled = true;
+          this.config.authenticated = false;
         }
-      } catch {}
-
-      // 2. Cloudflare Pages 环境变量支持：动态拉取 /api/config
-      if (!this.config.enabled && !this.config.password && !this.config.passwordHash) {
-        try {
-          const cfResp = await fetch('/api/config');
-          if (cfResp.ok) {
-            const cfData = await cfResp.json();
-            if (cfData && cfData.enabled) {
-              Object.assign(this.config, cfData);
-            }
-          }
-        } catch {}
-      }
-
-      // 3. 静态 window.AUTH_CONFIG (来自 config.js 或 build.js 环境变量生成)
-      if (!this.config.enabled && window.AUTH_CONFIG && typeof window.AUTH_CONFIG === 'object') {
-        Object.assign(this.config, window.AUTH_CONFIG);
-      }
-
-      // 4. 备选 auth.json
-      if (!this.config.enabled && !this.config.password && !this.config.passwordHash) {
-        try {
-          const resp = await fetch('auth.json?_v=' + Date.now());
-          if (resp.ok) {
-            const data = await resp.json();
-            Object.assign(this.config, data);
-          }
-        } catch {}
-      }
-
-      // 计算并规范化目标验证 Hash
-      if (this.config.passwordHash) {
-        this.expectedHash = this.config.passwordHash.trim().toLowerCase();
-      } else if (this.config.password) {
-        this.expectedHash = await sha256(this.config.password.trim());
+      } catch (e) {
+        this.config.enabled = true;
+        this.config.authenticated = false;
       }
 
       if (dom.authTitle && this.config.title) {
@@ -207,40 +165,53 @@
     },
 
     isProtected() {
-      return Boolean(this.config.enabled && (this.config.password || this.config.passwordHash));
+      return Boolean(this.config.enabled);
     },
 
     isAuthenticated() {
       if (!this.isProtected()) return true;
-
-      // 极简永久认证：只要本地成功登录过一次即长期有效，关闭浏览器重开依然免密
-      const token = localStorage.getItem(STORAGE_KEYS.AUTH_SESSION) || sessionStorage.getItem(STORAGE_KEYS.AUTH_SESSION);
-      return Boolean(token && token === this.expectedHash);
+      return Boolean(this.config.authenticated);
     },
 
     async verifyPassword(inputPassword) {
-      if (!this.isProtected()) return true;
+      if (!this.isProtected()) return { ok: true };
       const cleanInput = (inputPassword || '').trim();
-      if (!cleanInput) return false;
+      if (!cleanInput) return { ok: false, error: '请输入站点访问密码' };
 
-      const inputHash = await sha256(cleanInput);
-      const isMatch = (inputHash === this.expectedHash) || 
-                      (this.config.password && cleanInput === this.config.password.trim());
-
-      if (isMatch) {
-        // 登录成功：永久存入 localStorage，长期有效
-        localStorage.setItem(STORAGE_KEYS.AUTH_SESSION, this.expectedHash);
-        sessionStorage.setItem(STORAGE_KEYS.AUTH_SESSION, this.expectedHash);
-        return true;
+      try {
+        const resp = await fetch('gate.php?action=login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: cleanInput })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.ok) {
+          this.config.authenticated = true;
+          return { ok: true };
+        }
+        return {
+          ok: false,
+          error: data.error || (resp.status === 429 ? '⏳ 尝试次数过多，请稍后再试' : '❌ 密码错误，请重新输入')
+        };
+      } catch (e) {
+        return { ok: false, error: '⚠️ 无法连接鉴权服务，请稍后重试' };
       }
-
-      return false;
     },
 
-    lockSite() {
-      // 主动点击锁定：清空本地免密凭证
+    async lockSite() {
+      this.config.authenticated = false;
       localStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
       sessionStorage.removeItem(STORAGE_KEYS.AUTH_SESSION);
+
+      try {
+        await fetch('gate.php?action=logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store'
+        });
+      } catch {}
 
       if (state.isRunning) {
         stopBatchTests();
@@ -1217,7 +1188,7 @@
   // ================= 目标管理与本地存储 =================
 
   async function loadTargets() {
-    const TARGETS_VERSION = '1.7.3';
+    const TARGETS_VERSION = '1.7.4';
     const localVer = localStorage.getItem('net_reachability_version');
 
     // 优先从 LocalStorage 读取用户自定制数据
@@ -1236,11 +1207,16 @@
 
     const needFetchPublic = !loadedTargets;
 
-    // 🚀 性能优化：并发并行拉取 targets.json 与 targets.local.json (消除串行等待，大幅提升跨国/弱网加载速度)
+    // 🚀 性能优化：并发并行拉取受服务端鉴权保护的 targets 与 targets.local
     const [publicResp, localResp] = await Promise.all([
-      needFetchPublic ? fetch('targets.json?_v=' + Date.now()).catch(() => null) : Promise.resolve(null),
-      fetch('targets.local.json?_v=' + Date.now()).catch(() => null)
+      needFetchPublic ? fetch('gate.php?action=targets&type=public&_v=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' }).catch(() => null) : Promise.resolve(null),
+      fetch('gate.php?action=targets&type=local&_v=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' }).catch(() => null)
     ]);
+
+    if ((publicResp && publicResp.status === 401) || (localResp && localResp.status === 401)) {
+      await AuthManager.lockSite();
+      return;
+    }
 
     // 1. 处理官方通用配置 targets.json
     if (needFetchPublic) {
@@ -1251,7 +1227,8 @@
           if (saved) {
             try {
               const oldTargets = JSON.parse(saved);
-              const userCustomTargets = oldTargets.filter(t => (t.category || 'custom') === 'custom');
+              // 仅保留真正的用户自行添加的目标（ID包含时间戳特征），摒弃旧的内置或私有目标
+              const userCustomTargets = oldTargets.filter(t => (t.category || 'custom') === 'custom' && /^custom_\d+/.test(t.id));
               if (userCustomTargets.length > 0) {
                 const existingUrls = new Set(userCustomTargets.map(t => t.url));
                 const newCustomDefaults = newTargets.filter(t => (t.category || 'custom') === 'custom' && !existingUrls.has(t.url));
@@ -1465,16 +1442,17 @@
       lines.push(`【${meta.icon} ${meta.name}】(可用 ${catOnline} / 总计 ${catTargets.length})`);
 
       catTargets.forEach(t => {
+        const reasonText = t.reason ? ` - ${t.reason}` : '';
         if (t.status === 'online') {
-          lines.push(`  ✅ ${t.name}: ${t.latency}ms (${t.url})`);
+          lines.push(`  ✅ ${t.name}: ${t.latency}ms (${t.url})${reasonText}`);
         } else if (t.status === 'timeout') {
-          lines.push(`  ❌ ${t.name}: 超时 (${t.url})`);
+          lines.push(`  ❌ ${t.name}: 超时 (${t.url})${reasonText}`);
         } else if (t.status === 'blocked') {
-          lines.push(`  ❌ ${t.name}: 阻断/跨域 (${t.url})`);
+          lines.push(`  ❌ ${t.name}: 阻断/跨域 (${t.url})${reasonText}`);
         } else if (t.status === 'unsupported_ipv6') {
-          lines.push(`  ❌ ${t.name}: 缺少IPv6 (${t.url})`);
+          lines.push(`  ❌ ${t.name}: 缺少IPv6 (${t.url})${reasonText}`);
         } else if (t.status === 'offline') {
-          lines.push(`  ❌ ${t.name}: 失败 (${t.url})`);
+          lines.push(`  ❌ ${t.name}: 失败 (${t.url})${reasonText}`);
         } else if (t.status === 'testing') {
           lines.push(`  ⏳ ${t.name}: 测试中... (${t.url})`);
         } else {
@@ -2001,14 +1979,14 @@
           dom.btnAuthSubmit.innerHTML = '<span>⏳ 正在验证...</span>';
         }
 
-        const isValid = await AuthManager.verifyPassword(pwd);
+        const result = await AuthManager.verifyPassword(pwd);
 
         if (dom.btnAuthSubmit) {
           dom.btnAuthSubmit.disabled = false;
           dom.btnAuthSubmit.innerHTML = '<span>🚀 验证并进入网站</span>';
         }
 
-        if (isValid) {
+        if (result && result.ok) {
           showToast('🔓 验证成功，欢迎访问');
           AuthManager.unlockSiteUI();
           await loadTargets();
@@ -2017,7 +1995,7 @@
           }
         } else {
           if (dom.authErrorMsg) {
-            dom.authErrorMsg.textContent = '❌ 密码错误，请重新输入';
+            dom.authErrorMsg.textContent = (result && result.error) || '❌ 密码错误，请重新输入';
             dom.authErrorMsg.style.display = 'block';
           }
           if (dom.authCard) {
@@ -2047,9 +2025,9 @@
 
     // 锁定与退出按钮
     if (dom.btnLockSite) {
-      dom.btnLockSite.addEventListener('click', () => {
+      dom.btnLockSite.addEventListener('click', async () => {
         if (confirm('确定要锁定网站并退出访问吗？')) {
-          AuthManager.lockSite();
+          await AuthManager.lockSite();
           showToast('🔒 站点已重新锁定');
         }
       });
@@ -2088,7 +2066,7 @@
       // 1. 绝不调用 loadTargets()
       // 2. 绝不在页面 DOM 渲染测试网址与卡片
       // 3. 绝不发起自动批量测速
-      AuthManager.lockSite();
+      await AuthManager.lockSite();
     }
   }
 
