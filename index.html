@@ -383,6 +383,8 @@ https://cf-worker.test.com/"></textarea>
       if (data && data.title) document.getElementById('auth-title').textContent = data.title;
       if (data && data.subtitle) document.getElementById('auth-subtitle').textContent = data.subtitle;
       modal.style.display = 'flex';
+      void modal.offsetWidth;
+      modal.classList.add('active');
       var input = document.getElementById('input-auth-password');
       var err = document.getElementById('auth-error-msg');
       input.focus();
@@ -399,6 +401,7 @@ https://cf-worker.test.com/"></textarea>
           body: JSON.stringify({ password: input.value })
         }).then(function (r) { return r.json(); }).then(function (res) {
           if (res && res.ok) {
+            modal.classList.remove('active');
             modal.style.display = 'none';
             loadApp();
           } else {
