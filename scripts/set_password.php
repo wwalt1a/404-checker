@@ -23,8 +23,8 @@ if ($password === '') {
     $generated = true;
 }
 
-if (strlen($password) < 8) {
-    fwrite(STDERR, "Error: Password must be at least 8 characters long.\n");
+if (strlen($password) < 6) {
+    fwrite(STDERR, "Error: Password must be at least 6 characters long.\n");
     exit(1);
 }
 
