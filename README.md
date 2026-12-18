@@ -1,20 +1,12 @@
 # ⚡ 404 checker (移动端多网址网络可达性与延迟检测工具)
 
-<p align="left">
-  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/wwalt1a/404-checker">
-    <img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" />
-  </a>
-  <a href="https://dash.cloudflare.com/?to=/:account/pages/new">
-    <img src="https://img.shields.io/badge/Deploy%20to-Cloudflare%20Pages-F38020?style=for-the-badge&logo=cloudflare&logoColor=white" alt="Deploy to Cloudflare Pages" height="32" />
-  </a>
-</p>
 
-这是一个专为手机端用户设计的**纯前端、无服务器依赖、由浏览器直接发起探测**的多目标网络可达性与 HTTP/HTTPS 延迟检测工具。
+这是一个专为手机端用户设计的、**由浏览器直接发起探测**的多目标网络可达性与 HTTP/HTTPS 延迟检测工具。前端为纯静态页面，访问鉴权由服务端 PHP 网关（gate.php）完成。
 
 > 💡 **核心原则**：
 > 1. **100% 浏览器客户端直连**：测试流量由用户设备（手机/电脑）的浏览器内核直接发送给目标站点，真实反映当前网络运营商、Wi-Fi、蜂窝移动网络的访问连通性与耗时。
 > 2. **绝无代理中转**：不经由 Cloudflare Worker、VPS 或任何中继服务器，避免测得“服务器到目标站”的虚假低延迟。
-> 3. **零后端纯静态**：无需 Node.js、Python、数据库支持，完全兼容 Cloudflare Pages、GitHub Pages 或任何静态托管环境。
+> 3. **轻量后端**：仅需 Apache + PHP 8.x（无需数据库），鉴权、限速与目标列表下发均在服务端完成，未登录无法获取 app.js 与目标数据。
 
 ---
 
@@ -45,36 +37,20 @@
 
 ---
 
-## 🚀 部署至 Cloudflare Pages 指南
+## 🚀 部署指南 (Apache + PHP)
 
-本项目为纯静态结构，在 Cloudflare Pages 部署极其简单，支持一键自动化全球上线：
+本项目需要支持 PHP 的 Web 服务器（如 Apache + PHP 8.x 的虚拟主机），纯静态托管无法运行服务端鉴权。
 
-### 方式一：一键自动化部署 (One-Click Deploy)
+1. 将仓库文件上传到网站根目录；
+2. 放置 `.htaccess`（仓库中被 .gitignore 忽略，需单独部署）：禁止直接访问 targets/config 等敏感文件，并将 `js/app.js` 请求转发给 gate.php 做登录校验；
+3. 在服务器上设置访问密码（哈希存于网站目录之外的 `.404-checker-auth/auth.json`）：
 
-点击下方官方部署按钮，系统将自动 Fork 本仓库并为您在 Cloudflare 自动创建 Pages 站点：
+```bash
+cd <网站根目录>
+php scripts/set_password.php '你的密码'
+```
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/wwalt1a/404-checker)
-
----
-
-### 方式二：网页端直接拖拽上传（免 Git、极速体验）
-
-1. 登录 [Cloudflare 控制台](https://dash.cloudflare.com/)，在左侧导航栏点击 **Workers 和 Pages (Workers & Pages)**。
-2. 点击 **创建应用程序 (Create application)** -> 选择 **Pages** 选项卡。
-3. 选择 **上传资产 (Upload assets)**。
-4. 输入您的项目名称（例如 `404-checker`）。
-5. 直接将本项目的整个 `404-checker/` 文件夹拖入网页中的上传框中。
-6. 点击 **部署站点 (Deploy site)**。
-7. 部署完成后，您即可获得一个专属的全球加速二级域名（如 `https://404-checker.pages.dev`）。
-
-### 方式三：关联 GitHub 自动持续集成 (CI/CD)
-
-1. 将本代码推送到您的 GitHub 仓库。
-2. 在 Cloudflare Pages 中选择 **连接到 Git (Connect to Git)** 并选择该仓库。
-3. 在构建设置中：
-   - **框架预设 (Framework preset)**：选择 `None`
-   - **构建输出目录 (Build output directory)**：填入 `404-checker`（如果直接在仓库根目录，则填入 `/` 或留空）。
-4. 点击 **保存并部署** 即可。之后每次 push 代码均会自动刷新全球节点。
+4. 访问站点，未登录将显示密码框；登录后才下发 app.js 与目标列表。
 
 ---
 
@@ -82,7 +58,10 @@
 
 ```text
 404-checker/
-├── index.html         # 移动端语义化前端主入口
+├── index.html         # 移动端语义化前端主入口（含登录引导）
+├── gate.php           # 服务端鉴权网关（登录/限速/受保护资源下发）
+├── scripts/
+│   └── set_password.php  # 在服务器上设置访问密码
 ├── targets.json       # 预置目标网址库（可自由增减维护，支持 categories）
 ├── manifest.json      # PWA 渐进式网页应用配置
 ├── sw.js              # Service Worker 离线页面缓存
@@ -100,31 +79,16 @@
 
 ---
 
-## 🔐 部署时可选设置访问密码（安全鉴权）
+## 🔐 访问密码（服务端鉴权）
 
-若您在公网部署（如 Cloudflare Pages），希望仅自己或受邀用户可见您的私有测试目标，可直接以**环境变量**形式设置密码，无需将密码上传至 GitHub 仓库：
+- 密码以 bcrypt 哈希存于网站根目录之外的 `.404-checker-auth/auth.json`，绝不下发到浏览器；
+- 登录会话 Cookie 有效期 7 天（HttpOnly / Secure / SameSite=Lax）；
+- 防爆破限速：同一 IP 15 分钟内失败 5 次锁定；
+- 修改密码：在服务器网站根目录执行 `php scripts/set_password.php '新密码'`，立即生效。
 
-### 1. Cloudflare Pages 环境变量配置（推荐，无需修改任何代码，密码绝不入库）
-在 Cloudflare 控制台中：
-1. 进入您的 Pages 项目 -> 点击 **设置 (Settings)** -> **环境变量 (Environment variables)**；
-2. 点击 **添加变量 (Add variable)**：
-   - **变量名称**：`AUTH_PASSWORD`
-   - **变量值**：填入您的专属密码（例如 `666666` 或任意复杂密码）
-3. 部署后，系统将自动通过 Cloudflare Pages Functions 动态读取该环境变量并激活安全鉴权；
-4. 访问者在主页弹窗输入该密码后，凭证会安全保存在本地（`localStorage`），**一次登录长期有效**，无需每次反复输入；若需退出，点击右上角 🔒 按钮即可一键重新锁定。
-
-### 2. 本地测试专属密码配置 (受 .gitignore 保护)
-若在本地测试或调试时需要密码，直接在根目录下创建 `auth.local.json`（已受 `.gitignore` 保护，永不上载）：
-```json
-{
-  "enabled": true,
-  "password": "你的测试密码"
-}
-```
-
-### 3. 严格数据隔离保证
-- **未输入密码前**：网页**绝不加载** `targets.json` 或私有网址，DOM 中**完全不渲染**任何卡片、测试域名或仪表盘统计信息，后台**绝不发起**批量网络探测。
-- **验证通过后**：优雅淡入解锁，自动加载目标并执行测速。
-- **随时重新锁定**：导航栏右上角提供 🔒 按钮，可随时一键锁定并清空本地凭据。
+### 严格数据隔离保证
+- **未输入密码前**：服务器不下发 `js/app.js`，不加载 `targets.json` 或私有网址，DOM 中不渲染任何卡片与测试域名；
+- **验证通过后**：自动加载目标并执行测速；
+- **随时重新锁定**：导航栏右上角提供 🔒 按钮，可随时一键锁定。
 
 - **用户自定制**：用户在手机浏览器中通过前端弹窗添加、删除或批量导入的网址均会自动保存在手机本地的 `localStorage` 中；点击弹窗底部的“重置为默认网址”即可随时一键复原。
