@@ -394,6 +394,7 @@ https://cf-worker.test.com/"></textarea>
       document.getElementById('auth-form').addEventListener('submit', function (e) {
         e.preventDefault();
         err.textContent = '';
+        err.style.display = 'none';
         fetch('gate.php?action=login', {
           method: 'POST',
           credentials: 'same-origin',
@@ -406,10 +407,12 @@ https://cf-worker.test.com/"></textarea>
             loadApp();
           } else {
             err.textContent = (res && res.error) || '登录失败，请重试';
+            err.style.display = 'block';
             input.select();
           }
         }).catch(function () {
           err.textContent = '网络错误，请重试';
+          err.style.display = 'block';
         });
       });
     }
