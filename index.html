@@ -367,7 +367,57 @@ https://cf-worker.test.com/"></textarea>
   <!-- Toast 提示容器 -->
   <div class="toast-container" id="toast-container"></div>
 
-  <!-- 核心逻辑脚本 -->
-  <script src="js/app.js?v=1.8.0"></script>
+  <!-- 核心逻辑脚本：鉴权通过后才由 gate.php 下发 app.js，未登录拿不到 -->
+  <script>
+  (function () {
+    var loaded = false;
+    function loadApp() {
+      if (loaded) return;
+      loaded = true;
+      var s = document.createElement('script');
+      s.src = 'js/app.js?v=1.8.1';
+      document.body.appendChild(s);
+    }
+    function showLogin(data) {
+      var modal = document.getElementById('modal-auth');
+      if (data && data.title) document.getElementById('auth-title').textContent = data.title;
+      if (data && data.subtitle) document.getElementById('auth-subtitle').textContent = data.subtitle;
+      modal.style.display = 'flex';
+      var input = document.getElementById('input-auth-password');
+      var err = document.getElementById('auth-error-msg');
+      input.focus();
+      document.getElementById('btn-toggle-password').addEventListener('click', function () {
+        input.type = input.type === 'password' ? 'text' : 'password';
+      });
+      document.getElementById('auth-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        err.textContent = '';
+        fetch('gate.php?action=login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: input.value })
+        }).then(function (r) { return r.json(); }).then(function (res) {
+          if (res && res.ok) {
+            modal.style.display = 'none';
+            loadApp();
+          } else {
+            err.textContent = (res && res.error) || '登录失败，请重试';
+            input.select();
+          }
+        }).catch(function () {
+          err.textContent = '网络错误，请重试';
+        });
+      });
+    }
+    fetch('gate.php?action=status&_v=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.enabled || data.authenticated) loadApp();
+        else showLogin(data);
+      })
+      .catch(function () { loadApp(); }); // 无 gate.php 的部署 (如本地静态预览) 直接加载
+  })();
+  </script>
 </body>
 </html>

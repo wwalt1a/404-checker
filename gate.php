@@ -276,6 +276,19 @@ switch ($action) {
             json_response(['error' => 'Invalid target type'], 400);
         }
 
+    case 'asset':
+        // 受保护静态资源：仅登录后下发 (目前仅 js/app.js)
+        if (!is_authenticated($authConfig)) {
+            json_response(['error' => 'Unauthorized'], 401);
+        }
+        $assetFile = __DIR__ . '/js/app.js';
+        if (!is_file($assetFile) || !is_readable($assetFile)) {
+            json_response(['error' => 'Asset not found'], 404);
+        }
+        header('Content-Type: application/javascript; charset=utf-8');
+        readfile($assetFile);
+        exit;
+
     default:
         json_response(['error' => 'Unknown action'], 400);
 }

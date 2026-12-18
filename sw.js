@@ -1,12 +1,11 @@
 /**
  * 极简 Service Worker - 离线缓存网页壳 (不缓存鉴权接口与受保护目标数据)
  */
-const CACHE_NAME = '404-checker-v12';
+const CACHE_NAME = '404-checker-v13';
 const ASSETS = [
   './',
   './index.html',
   './css/style.css',
-  './js/app.js',
   './manifest.json'
 ];
 
